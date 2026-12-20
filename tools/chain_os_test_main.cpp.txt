@@ -1,0 +1,35 @@
+#include "PluginProcessor.h"
+#include <cstdio>
+using namespace juce;
+static void setChoice (ConsoleColoursProcessor& p, const char* id, int idx)
+{ auto* par = dynamic_cast<AudioParameterChoice*> (p.apvts.getParameter (id)); par->setValueNotifyingHost (par->convertTo0to1 ((float) idx)); }
+static void setFloat (ConsoleColoursProcessor& p, const char* id, float v)
+{ auto* par = p.apvts.getParameter (id); par->setValueNotifyingHost (par->convertTo0to1 (v)); }
+static double levelDb (ConsoleColoursProcessor& p, double f, double amp, double fs)
+{
+    const int B = 512, blocks = (int) (fs * 1.0 / B);
+    AudioBuffer<float> buf (2, B); MidiBuffer mb; double s = 0, c = 0, si = 0; long n = 0;
+    for (int b = 0; b < blocks; ++b) {
+        for (int i = 0; i < B; ++i) { const float x = (float) (amp * std::sin (2 * MathConstants<double>::pi * f * (double) (n + i) / fs)); buf.setSample (0, i, x); buf.setSample (1, i, x); }
+        p.processBlock (buf, mb);
+        if (b > blocks / 2) for (int i = 0; i < B; ++i) { const double ph = 2 * MathConstants<double>::pi * f * (double) (n + i) / fs; s += buf.getSample (0, i) * std::sin (ph); c += buf.getSample (0, i) * std::cos (ph); si += amp * std::sin (ph) * std::sin (ph); }
+        n += B; }
+    return 20 * std::log10 (std::hypot (s, c) / si);
+}
+int main()
+{
+    ScopedJuceInitialiser_GUI init;
+    const char* os[] = { "Auto", "Off", "2x", "4x", "8x", "16x", "32x" };
+    const int models[] = { 0, 1, 7 };
+    for (int mode = 0; mode < 2; ++mode)
+      for (int m : models) {
+        std::printf ("%s | %s  — dB change from -30 to -6 dBFS (drive +12, dyn 1.0) at 100 Hz / 1 kHz / 6 kHz\n", mode ? "FIR" : "IIR", cc::models()[(size_t) m].name);
+        for (int o = 0; o < 7; ++o) {
+            ConsoleColoursProcessor p; p.prepareToPlay (48000.0, 512);
+            setChoice (p, "model", m); setChoice (p, "os", o); setChoice (p, "osmode", mode); setFloat (p, "drive", 12.f); setFloat (p, "dyn", 1.f);
+            setFloat (p, "slewon", 0.f); setFloat (p, "auto", 0.f); setFloat (p, "xtalk", 0.f); setFloat (p, "tol", 0.f);
+            std::printf ("   %-5s latency %4d   ", os[o], p.getLatencySamples());
+            for (double f : { 100.0, 1000.0, 6000.0 }) { const double a = levelDb (p, f, 0.5, 48000.0), b = levelDb (p, f, 0.0316, 48000.0); std::printf ("%8.2f", a - b); }
+            std::printf ("\n"); } }
+    return 0;
+}
